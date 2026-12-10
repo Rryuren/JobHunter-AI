@@ -1,12 +1,16 @@
 import os
+import sys
 from pathlib import Path
 from dotenv import load_dotenv
 
-# Ruta raíz del proyecto (JobHunterAI/)
-BASE_DIR = Path(__file__).resolve().parent.parent
+# Ruta raíz: carpeta del .exe si está compilado, o raíz del proyecto en desarrollo
+if getattr(sys, "frozen", False):
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Cargar variables privadas desde .env
-load_dotenv(BASE_DIR / ".env")
+load_dotenv(BASE_DIR / ".env", override=True)
 
 # Directorio de datos locales (base de datos y CVs)
 DATA_DIR = BASE_DIR / "data"
@@ -27,4 +31,4 @@ RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
 
 # Metadatos de la aplicación
 APP_NAME = "JobHunter AI"
-APP_VERSION = "0.2.0"
+APP_VERSION = "0.4.1"

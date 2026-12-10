@@ -24,3 +24,10 @@ Thumbs.db
 # Archivos personales y CVs subidos
 data/*.pdf
 data/*.docx
+
+# Empaquetado PyInstaller y logs de ejecución
+build/
+dist/
+*.spec
+*.log
+error_log.txt
