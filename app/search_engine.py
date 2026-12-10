@@ -1,6 +1,7 @@
 import html
 import re
 import warnings
+from datetime import datetime, timedelta
 from typing import Any, Dict, List
 import requests
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
@@ -126,7 +127,7 @@ def _search_adzuna(query: str, location: str, limit: int = 12) -> List[Dict[str,
 
 
 def _search_jooble_api(query: str, location: str, limit: int = 12) -> List[Dict[str, Any]]:
-    """Busca ofertas en España mediante la API REST oficial de Jooble."""
+    """Busca ofertas recientes en España mediante la API REST oficial de Jooble."""
     if not JOOBLE_API_KEY:
         return []
 
@@ -135,24 +136,44 @@ def _search_jooble_api(query: str, location: str, limit: int = 12) -> List[Dict[
         "keywords": query,
         "location": location or "Lanzarote",
         "page": 1,
+        "searchMode": 1,  # Prioriza ofertas más recientes
     }
     results: List[Dict[str, Any]] = []
+    cutoff_date = datetime.utcnow() - timedelta(days=15)
 
     try:
         resp = requests.post(url, json=payload, headers=HEADERS, timeout=10)
         resp.raise_for_status()
-        for item in resp.json().get("jobs", [])[:limit]:
+        for item in resp.json().get("jobs", []):
+            company = (item.get("company") or "").strip()
+            # Evitar agregadores que suelen pedir registro de pago o tener enlaces caducados
+            if company.lower() in ("jobleads", "jobrapido", "neuvoo", "talent.com"):
+                continue
+
+            # Filtrar ofertas con más de 15 días de antigüedad
+            updated_raw = item.get("updated", "")
+            if updated_raw:
+                try:
+                    updated_dt = datetime.fromisoformat(updated_raw[:19])
+                    if updated_dt < cutoff_date:
+                        continue
+                except ValueError:
+                    pass
+
             title = _clean_html(item.get("title", "Sin título"))
             desc = _clean_html(item.get("snippet", ""))[:2500]
             results.append({
                 "title": title,
-                "company": item.get("company", "Empresa no especificada").strip() or "Empresa no especificada",
+                "company": company or "Empresa no especificada",
                 "location": item.get("location", location or "España").strip(),
                 "modality": _detect_modality(title, desc),
                 "source": "Jooble España API",
                 "url": item.get("link", "").strip(),
                 "description": desc,
             })
+
+            if len(results) >= limit:
+                break
     except Exception as e:
         print(f"[ERROR Jooble]: {e}")
 
