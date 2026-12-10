@@ -1,7 +1,6 @@
 import html
 import re
 import warnings
-from datetime import datetime, timedelta
 from typing import Any, Dict, List
 import requests
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
@@ -31,6 +30,23 @@ ES_TO_EN_KEYWORDS = {
     "atención al cliente": ["customer support", "customer service"],
 }
 
+LANZAROTE_LOCATIONS = {
+    "lanzarote",
+    "arrecife",
+    "puerto del carmen",
+    "playa blanca",
+    "costa teguise",
+    "san bartolomé",
+    "san bartolome",
+    "tías",
+    "tias",
+    "teguise",
+    "yaiza",
+    "tinajo",
+    "haría",
+    "haria",
+}
+
 
 def _clean_html(raw_html: str) -> str:
     """Elimina etiquetas HTML y limpia espacios extra de las descripciones."""
@@ -40,8 +56,17 @@ def _clean_html(raw_html: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _is_open_query(query: str) -> bool:
+    """Comprueba si el usuario quiere ver todas las ofertas sin filtrar por puesto."""
+    q = query.strip().lower()
+    return q in ("", "*", "todos", "todo", "cualquiera", "all")
+
+
 def _expand_keywords(query: str) -> List[str]:
     """Devuelve palabras clave originales y equivalentes en inglés si el término está en español."""
+    if _is_open_query(query):
+        return []
+
     q_lower = query.strip().lower()
     terms = [q_lower]
     terms.extend([w for w in q_lower.split() if len(w) > 2])
@@ -89,20 +114,26 @@ def _detect_modality(title: str, desc: str) -> str:
 # FUENTES LOCALES / ESPAÑA (CON CLAVE EN .ENV)
 # --------------------------------------------------
 
-def _search_adzuna(query: str, location: str, limit: int = 12) -> List[Dict[str, Any]]:
+def _search_adzuna(query: str, location: str, limit: int = 15) -> List[Dict[str, Any]]:
     """Busca ofertas locales en España mediante la API oficial de Adzuna."""
     if not ADZUNA_APP_ID or not ADZUNA_APP_KEY:
         return []
 
+    adzuna_loc = location.strip() or "España"
+    if adzuna_loc.lower() in LANZAROTE_LOCATIONS:
+        adzuna_loc = "Las Palmas"
+
     url = "https://api.adzuna.com/v1/api/jobs/es/search/1"
-    params = {
+    params: Dict[str, Any] = {
         "app_id": ADZUNA_APP_ID,
         "app_key": ADZUNA_APP_KEY,
         "results_per_page": limit,
-        "what": query,
-        "where": location or "España",
+        "where": adzuna_loc,
         "content-type": "application/json",
     }
+    if not _is_open_query(query):
+        params["what"] = query.strip()
+
     results: List[Dict[str, Any]] = []
 
     try:
@@ -114,7 +145,7 @@ def _search_adzuna(query: str, location: str, limit: int = 12) -> List[Dict[str,
             results.append({
                 "title": title,
                 "company": item.get("company", {}).get("display_name", "Empresa no especificada").strip(),
-                "location": item.get("location", {}).get("display_name", location or "España").strip(),
+                "location": item.get("location", {}).get("display_name", adzuna_loc).strip(),
                 "modality": _detect_modality(title, desc),
                 "source": "Adzuna España",
                 "url": item.get("redirect_url", "").strip(),
@@ -126,39 +157,27 @@ def _search_adzuna(query: str, location: str, limit: int = 12) -> List[Dict[str,
     return results
 
 
-def _search_jooble_api(query: str, location: str, limit: int = 12) -> List[Dict[str, Any]]:
-    """Busca ofertas recientes en España mediante la API REST oficial de Jooble."""
+def _search_jooble_api(query: str, location: str, limit: int = 15) -> List[Dict[str, Any]]:
+    """Busca ofertas en España mediante la API REST oficial de Jooble."""
     if not JOOBLE_API_KEY:
         return []
 
     url = f"https://es.jooble.org/api/{JOOBLE_API_KEY}"
     payload = {
-        "keywords": query,
+        "keywords": "" if _is_open_query(query) else query.strip(),
         "location": location or "Lanzarote",
         "page": 1,
-        "searchMode": 1,  # Prioriza ofertas más recientes
+        "searchMode": 1,
     }
     results: List[Dict[str, Any]] = []
-    cutoff_date = datetime.utcnow() - timedelta(days=15)
 
     try:
         resp = requests.post(url, json=payload, headers=HEADERS, timeout=10)
         resp.raise_for_status()
         for item in resp.json().get("jobs", []):
             company = (item.get("company") or "").strip()
-            # Evitar agregadores que suelen pedir registro de pago o tener enlaces caducados
             if company.lower() in ("jobleads", "jobrapido", "neuvoo", "talent.com"):
                 continue
-
-            # Filtrar ofertas con más de 15 días de antigüedad
-            updated_raw = item.get("updated", "")
-            if updated_raw:
-                try:
-                    updated_dt = datetime.fromisoformat(updated_raw[:19])
-                    if updated_dt < cutoff_date:
-                        continue
-                except ValueError:
-                    pass
 
             title = _clean_html(item.get("title", "Sin título"))
             desc = _clean_html(item.get("snippet", ""))[:2500]
@@ -180,33 +199,56 @@ def _search_jooble_api(query: str, location: str, limit: int = 12) -> List[Dict[
     return results
 
 
-def _search_jsearch_rapidapi(query: str, location: str, limit: int = 12) -> List[Dict[str, Any]]:
-    """Busca ofertas de Google Jobs (LinkedIn, Indeed, etc.) vía JSearch en RapidAPI."""
+def _search_jsearch_rapidapi(query: str, location: str, limit: int = 15) -> List[Dict[str, Any]]:
+    """Busca ofertas de Google Jobs (LinkedIn, Indeed, etc.) vía JSearch v5 en RapidAPI."""
     if not RAPIDAPI_KEY:
         return []
 
-    url = "https://jsearch.p.rapidapi.com/search"
-    search_phrase = f"{query} en {location}" if location else f"{query} España"
+    url = "https://jsearch.p.rapidapi.com/search-v2"
+    base_term = "empleo" if _is_open_query(query) else query.strip()
+    search_phrase = f"{base_term} en {location}" if location else f"{base_term} España"
     params = {
         "query": search_phrase,
-        "page": "1",
         "num_pages": "1",
         "country": "es",
-        "language": "es",
+        "date_posted": "all",
     }
     headers = {
         **HEADERS,
-        "X-RapidAPI-Key": RAPIDAPI_KEY,
-        "X-RapidAPI-Host": "jsearch.p.rapidapi.com",
+        "x-rapidapi-key": RAPIDAPI_KEY,
+        "x-rapidapi-host": "jsearch.p.rapidapi.com",
     }
     results: List[Dict[str, Any]] = []
 
     try:
         resp = requests.get(url, params=params, headers=headers, timeout=12)
-        resp.raise_for_status()
-        for item in resp.json().get("data", [])[:limit]:
-            title = item.get("job_title", "Sin título").strip()
-            desc = _clean_html(item.get("job_description", ""))[:2500]
+        if resp.status_code != 200:
+            print(f"[ERROR JSearch {resp.status_code}]: {resp.text[:250]}")
+            return []
+
+        payload = resp.json()
+        raw_data = payload.get("data", [])
+
+        # En search-v2, "data" puede ser una lista o un dict con "jobs" / "results"
+        if isinstance(raw_data, dict):
+            jobs_list = (
+                raw_data.get("jobs")
+                or raw_data.get("results")
+                or raw_data.get("data")
+                or []
+            )
+            if not jobs_list:
+                print(f"[DEBUG JSearch estructura dict]: claves={list(raw_data.keys())}")
+        elif isinstance(raw_data, list):
+            jobs_list = raw_data
+        else:
+            jobs_list = []
+
+        for item in jobs_list[:limit]:
+            if not isinstance(item, dict):
+                continue
+            title = (item.get("job_title") or item.get("title") or "Sin título").strip()
+            desc = _clean_html(item.get("job_description") or item.get("description") or "")[:2500]
             city = item.get("job_city") or ""
             country = item.get("job_country") or "España"
             job_loc = f"{city}, {country}".strip(", ") if city else (location or country)
@@ -214,15 +256,15 @@ def _search_jsearch_rapidapi(query: str, location: str, limit: int = 12) -> List
 
             results.append({
                 "title": title,
-                "company": item.get("employer_name", "Empresa no especificada").strip(),
+                "company": (item.get("employer_name") or item.get("company_name") or "Empresa no especificada").strip(),
                 "location": job_loc,
                 "modality": "Remoto" if is_remote else _detect_modality(title, desc),
                 "source": "Google Jobs (JSearch)",
-                "url": item.get("job_apply_link", "").strip(),
+                "url": (item.get("job_apply_link") or item.get("apply_link") or "").strip(),
                 "description": desc,
             })
     except Exception as e:
-        print(f"[ERROR JSearch]: {e}")
+        print(f"[ERROR JSearch]: {repr(e)}")
 
     return results
 
@@ -334,17 +376,19 @@ def _search_weworkremotely_rss(keywords: List[str], limit: int = 12) -> List[Dic
 # --------------------------------------------------
 
 def search_jobs(
-    query: str,
+    query: str = "",
     location: str = "",
     modality: str = "Cualquiera",
-    max_results: int = 15
+    max_results: int = 25
 ) -> List[Dict[str, Any]]:
     """
     Consulta todas las fuentes configuradas (locales en España + remotas),
     elimina duplicados por URL y filtra por ubicación y modalidad.
+    Si 'query' está vacío o es 'todos', devuelve todas las ofertas disponibles en 'location'.
     """
+    open_search = _is_open_query(query)
     keywords = _expand_keywords(query)
-    api_query = keywords[1] if len(keywords) > 1 and any(k in query.lower() for k in ES_TO_EN_KEYWORDS) else query
+    api_query = keywords[1] if len(keywords) > 1 and any(k in query.lower() for k in ES_TO_EN_KEYWORDS) else query.strip()
 
     # 1. Fuentes locales / España
     adzuna_jobs = _search_adzuna(query, location, limit=max_results)
@@ -353,10 +397,13 @@ def search_jobs(
 
     print(f"[DEBUG] Adzuna: {len(adzuna_jobs)} | Jooble: {len(jooble_jobs)} | JSearch: {len(jsearch_jobs)}")
 
-    # 2. Fuentes remotas internacionales
-    remotive_jobs = _search_remotive(api_query, limit=max_results)
-    jobicy_jobs = _search_jobicy(api_query, limit=max_results)
-    wwr_jobs = _search_weworkremotely_rss(keywords, limit=max_results)
+    # 2. Fuentes remotas internacionales (solo si hay puesto concreto o modalidad remota)
+    if not open_search or modality.lower() == "remoto":
+        remotive_jobs = _search_remotive(api_query, limit=max_results)
+        jobicy_jobs = _search_jobicy(api_query, limit=max_results)
+        wwr_jobs = _search_weworkremotely_rss(keywords, limit=max_results)
+    else:
+        remotive_jobs, jobicy_jobs, wwr_jobs = [], [], []
 
     local_sources = {"Adzuna España", "Jooble España API", "Google Jobs (JSearch)"}
     raw_results = adzuna_jobs + jooble_jobs + jsearch_jobs + remotive_jobs + jobicy_jobs + wwr_jobs
@@ -373,15 +420,15 @@ def search_jobs(
 
         is_local_api = job.get("source") in local_sources
 
-        # En fuentes remotas genéricas exigimos coincidencia estricta de palabra clave
-        if not is_local_api and not _matches_query(job, keywords):
+        # Validar relevancia por palabra clave solo si el usuario escribió un puesto concreto
+        if not open_search and not _matches_query(job, keywords):
             continue
 
         # Filtrar por modalidad
         if modality != "Cualquiera" and job.get("modality", "").lower() != modality.lower():
             continue
 
-        # Filtrar por ubicación solo en fuentes remotas (las APIs locales ya buscaron en 'location')
+        # Filtrar por ubicación solo en fuentes remotas
         if not is_local_api:
             job_loc = job.get("location", "").lower()
             if loc_filter in ("españa", "spain"):

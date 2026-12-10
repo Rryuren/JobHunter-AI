@@ -505,22 +505,24 @@ if st.session_state.navigation == "Dashboard":
 
             st.write("")
 
-            if st.button(
+            def _go_to(page_name: str) -> None:
+                st.session_state.navigation = page_name
+
+            st.button(
                 "Buscar ofertas",
                 type="primary",
-                use_container_width=True
-            ):
-                st.session_state.navigation = "Buscar ofertas"
-                st.rerun()
+                use_container_width=True,
+                on_click=_go_to,
+                args=("Buscar ofertas",)
+            )
 
-            if st.button(
+            st.button(
                 "Ver candidaturas",
                 type="secondary",
-                use_container_width=True
-            ):
-                st.session_state.navigation = "Candidaturas"
-                st.rerun()
-
+                use_container_width=True,
+                on_click=_go_to,
+                args=("Candidaturas",)
+            )
 
 # --------------------------------------------------
 # JOB SEARCH
@@ -541,15 +543,15 @@ elif st.session_state.navigation == "Buscar ofertas":
             col1, col2, col3 = st.columns([2, 1.5, 1])
             with col1:
                 query = st.text_input(
-                    "Puesto o palabras clave",
-                    value="IT Support",
-                    placeholder="Ej. IT Support, Sysadmin, Helpdesk, Customer Support..."
+                    "Puesto o palabras clave (opcional)",
+                    value="",
+                    placeholder="Déjalo vacío para ver todas las ofertas, o escribe ej. Dependiente..."
                 )
             with col2:
                 search_location = st.text_input(
                     "Ubicación",
-                    value="Spain",
-                    placeholder="Ej. Spain, Europe, Lanzarote..."
+                    value="Lanzarote",
+                    placeholder="Ej. Lanzarote, Arrecife, España..."
                 )
             with col3:
                 search_modality = st.selectbox(
@@ -560,20 +562,20 @@ elif st.session_state.navigation == "Buscar ofertas":
             submitted = st.form_submit_button("Buscar ofertas ahora", use_container_width=True)
 
         if submitted:
-            if not query.strip():
-                st.warning("Introduce un puesto o palabra clave para buscar.")
+            if not query.strip() and not search_location.strip():
+                st.warning("Introduce al menos una ubicación o un puesto para buscar.")
             else:
                 with st.spinner("Buscando ofertas en fuentes públicas..."):
                     results = search_jobs(
                         query=query.strip(),
                         location=search_location.strip(),
                         modality=search_modality,
-                        max_results=12
+                        max_results=25
                     )
                     st.session_state.search_results = results
                     log_search(
-                        keyword=query.strip(),
-                        location=search_location.strip(),
+                        keyword=query.strip() or "Todas las ofertas",
+                        location=search_location.strip() or "Cualquiera",
                         experience_filter="",
                         schedule_filter=search_modality,
                         results_count=len(results)
