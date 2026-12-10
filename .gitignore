@@ -1,0 +1,26 @@
+# Entorno virtual
+.venv/
+venv/
+
+# Claves y variables privadas
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Bases de datos
+*.db
+*.sqlite3
+
+# VS Code
+.vscode/
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Archivos personales y CVs subidos
+data/*.pdf
+data/*.docx
