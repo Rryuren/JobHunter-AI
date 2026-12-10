@@ -19,6 +19,12 @@ DB_PATH = DATA_DIR / "jobhunter.db"
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = "gemini-3.5-flash-lite"
 
+# APIs de búsqueda de empleo (opcionales según claves en .env)
+ADZUNA_APP_ID = os.getenv("ADZUNA_APP_ID", "")
+ADZUNA_APP_KEY = os.getenv("ADZUNA_APP_KEY", "")
+JOOBLE_API_KEY = os.getenv("JOOBLE_API_KEY", "")
+RAPIDAPI_KEY = os.getenv("RAPIDAPI_KEY", "")
+
 # Metadatos de la aplicación
 APP_NAME = "JobHunter AI"
 APP_VERSION = "0.2.0"
